@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Dashboard — Complaint Classifier</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <style>
+    /* Admin-specific layout */
+    .page-header { padding: 1.5rem 0 0.5rem; }
+    .page-header h1 { font-size: 1.5rem; }
+
+    .section-title {
+      font-size: 1rem;
+      font-weight: 700;
+      margin: 1.5rem 0 0.75rem;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    /* Stat card accent colors */
+    .stat-card.total    { border-top: 3px solid var(--primary); }
+    .stat-card.review   { border-top: 3px solid var(--warning); }
+    .stat-card.routed   { border-top: 3px solid var(--success); }
+    .stat-card.conf     { border-top: 3px solid #0891b2; }
+
+    /* Compact resolve form inside table */
+    td .resolve-form { display: none; }
+    td .resolve-form.visible { display: flex; }
+
+    .last-refresh {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      text-align: right;
+      margin-top: 0.25rem;
+    }
+
+    .no-tickets {
+      text-align: center;
+      padding: 3rem 1rem;
+      color: var(--text-secondary);
+      font-size: 0.95rem;
+    }
+  </style>
+</head>
+<body>
+
+<!-- Navigation -->
+<nav class="navbar">
+  <div class="container">
+    <span class="navbar-brand">&#128203; Smart Complaint Portal</span>
+    <div class="navbar-links">
+      <a href="/">Submit</a>
+      <a href="/admin" class="active">Admin</a>
+    </div>
+  </div>
+</nav>
+
+<div class="container">
+  <div class="page-header">
+    <h1>Admin Dashboard</h1>
+    <p class="text-muted">Manage and resolve incoming complaint tickets</p>
+  </div>
+
+  <!-- Stats cards -->
+  <div class="section-title">&#128202; Overview</div>
+  <div class="stats-grid">
+    <div class="card stat-card total">
+      <div class="card-title">Total Tickets</div>
+      <div class="card-value" id="stat-total">—</div>
+    </div>
+    <div class="card stat-card review">
+      <div class="card-title">Pending Review</div>
+      <div class="card-value" id="stat-review">—</div>
+    </div>
+    <div class="card stat-card routed">
+      <div class="card-title">Auto-Routed</div>
+      <div class="card-value" id="stat-routed">—</div>
+    </div>
+    <div class="card stat-card conf">
+      <div class="card-title">Avg Confidence</div>
+      <div class="card-value" id="stat-conf">—</div>
+    </div>
+  </div>
+  <div class="last-refresh">Last updated: <span id="last-refresh-time">—</span></div>
+
+  <!-- Tickets section -->
+  <div class="section-title">&#127916; Tickets</div>
+
+  <!-- Filter bar -->
+  <div class="filter-bar">
+    <button class="filter-btn active" data-filter="all"      onclick="setFilter('all',      this)">All</button>
+    <button class="filter-btn"        data-filter="open"     onclick="setFilter('open',     this)">Open</button>
+    <button class="filter-btn"        data-filter="review"   onclick="setFilter('review',   this)">Needs Review</button>
+    <button class="filter-btn"        data-filter="resolved" onclick="setFilter('resolved', this)">Resolved</button>
+  </div>
+
+  <!-- Table -->
+  <div class="table-wrapper mb-4">
+    <table id="tickets-table">
+      <thead>
+        <tr>
+          <th>Ticket ID</th>
+          <th>Complaint</th>
+          <th>Department</th>
+          <th>Confidence</th>
+          <th>Status</th>
+          <th>Submitted</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="tickets-tbody">
+        <tr>
+          <td colspan="7" class="no-tickets">Loading tickets…</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  const DEPARTMENTS = ['Network', 'Electricity', 'Academic', 'Canteen', 'Maintenance'];
+  let currentFilter = 'all';
+  let allTickets    = [];
+
+  /* ---- Badge helpers ---- */
+  function deptBadge(dept) {
+    const cls = {
+      Network:     'badge-network',
+      Electricity: 'badge-electricity',
+      Academic:    'badge-academic',
+      Canteen:     'badge-canteen',
+      Maintenance: 'badge-maintenance',
+    }[dept] || 'badge-open';
+    return '<span class="badge ' + cls + '">' + dept + '</span>';
+  }
+
+  function statusBadge(status) {
+    const cls = { open: 'badge-open', review: 'badge-review', resolved: 'badge-resolved' }[status] || 'badge-open';
+    const label = status === 'review' ? 'Needs Review' : status.charAt(0).toUpperCase() + status.slice(1);
+    return '<span class="badge ' + cls + '">' + label + '</span>';
+  }
+
+  function confColor(conf) {
+    if (conf >= 0.75) return 'var(--success)';
+    if (conf >= 0.5)  return 'var(--warning)';
+    return 'var(--danger)';
+  }
+
+  function truncate(str, n) {
+    return str.length > n ? str.slice(0, n) + '…' : str;
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+      + ' ' + d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  /* ---- Filter ---- */
+  function setFilter(filter, btn) {
+    currentFilter = filter;
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderTable();
+  }
+
+  /* ---- Resolve action ---- */
+  function toggleResolveForm(ticketId) {
+    const form = document.getElementById('rf-' + ticketId);
+    if (form) form.classList.toggle('visible');
+  }
+
+  async function resolveTicket(ticketId) {
+    const sel = document.getElementById('cat-' + ticketId);
+    const category = sel ? sel.value : null;
+
+    try {
+      const resp = await fetch('/api/tickets/' + ticketId + '/resolve', {
+        method:  'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ category }),
+      });
+      if (!resp.ok) throw new Error('Failed to resolve.');
+      await loadData();
+    } catch (err) {
+      alert('Error: ' + err.message);
+    }
+  }
+
+  /* ---- Render table ---- */
+  function renderTable() {
+    const tbody = document.getElementById('tickets-tbody');
+    const filtered = currentFilter === 'all'
+      ? allTickets
+      : allTickets.filter(t => t.status === currentFilter);
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="no-tickets">No tickets found for this filter.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(t => {
+      const pct  = Math.round(t.confidence * 100);
+      const color = confColor(t.confidence);
+
+      const actionCell = t.status === 'review'
+        ? `<div>
+             <button class="btn btn-warning btn-sm" onclick="toggleResolveForm('${t.id}')">Resolve</button>
+             <div class="resolve-form mt-2" id="rf-${t.id}">
+               <select id="cat-${t.id}">
+                 ${DEPARTMENTS.map(d => `<option value="${d}"${d === t.category ? ' selected' : ''}>${d}</option>`).join('')}
+               </select>
+               <button class="btn btn-success btn-sm" onclick="resolveTicket('${t.id}')">Confirm</button>
+             </div>
+           </div>`
+        : t.status === 'resolved'
+          ? '<span class="text-muted text-sm">&#10003; Done</span>'
+          : '<span class="text-muted text-sm">—</span>';
+
+      return `<tr>
+        <td><span style="font-family:monospace;font-weight:700">${t.id}</span></td>
+        <td><span title="${t.complaint}">${truncate(t.complaint, 60)}</span></td>
+        <td>${deptBadge(t.category)}</td>
+        <td>
+          <span style="font-weight:700;color:${color}">${pct}%</span>
+          <div class="progress-track mt-1" style="width:80px">
+            <div class="progress-fill" style="width:${pct}%;background:${color}"></div>
+          </div>
+        </td>
+        <td>${statusBadge(t.status)}</td>
+        <td class="text-sm">${fmtDate(t.submitted_at)}</td>
+        <td>${actionCell}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  /* ---- Load stats ---- */
+  async function loadStats() {
+    try {
+      const resp = await fetch('/api/stats');
+      const data = await resp.json();
+
+      document.getElementById('stat-total').textContent  = data.total_tickets;
+      document.getElementById('stat-review').textContent = data.pending_review;
+
+      /* auto-routed = open + resolved (everything not in review) */
+      const reviewCount = (data.by_status.find(s => s.status === 'review') || {}).count || 0;
+      document.getElementById('stat-routed').textContent = data.total_tickets - reviewCount;
+
+      const avgConf = data.avg_confidence_overall;
+      document.getElementById('stat-conf').textContent = avgConf
+        ? Math.round(avgConf * 100) + '%'
+        : '—';
+
+    } catch (err) {
+      console.error('Failed to load stats:', err);
+    }
+  }
+
+  /* ---- Load tickets ---- */
+  async function loadTickets() {
+    try {
+      const resp = await fetch('/api/tickets');
+      allTickets = await resp.json();
+      renderTable();
+    } catch (err) {
+      document.getElementById('tickets-tbody').innerHTML =
+        '<tr><td colspan="7" class="no-tickets">Failed to load tickets.</td></tr>';
+    }
+  }
+
+  /* ---- Combined load ---- */
+  async function loadData() {
+    await Promise.all([loadStats(), loadTickets()]);
+    document.getElementById('last-refresh-time').textContent =
+      new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  /* ---- Init ---- */
+  loadData();
+
+  /* Auto-refresh every 30 seconds */
+  setInterval(loadData, 30000);
+</script>
+
+</body>
+</html>

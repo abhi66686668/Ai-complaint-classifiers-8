@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Complaint Portal</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <style>
+    /* Page-specific styles */
+    .hero {
+      text-align: center;
+      padding: 2.5rem 1rem 1.5rem;
+    }
+    .hero h1 { font-size: 2rem; font-weight: 800; color: var(--primary); }
+    .hero p  { color: var(--text-secondary); margin-top: 0.4rem; font-size: 1rem; }
+
+    .form-card { max-width: 680px; margin: 0 auto 2rem; }
+
+    .char-count { font-size: 0.78rem; color: var(--text-secondary); text-align: right; }
+
+    #result-section { max-width: 680px; margin: 0 auto 3rem; display: none; }
+
+    .result-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+
+    .ticket-id-box {
+      font-family: monospace;
+      font-size: 1.1rem;
+      font-weight: 700;
+      background: var(--primary-light);
+      color: var(--primary-dark);
+      padding: 0.3rem 0.75rem;
+      border-radius: var(--radius);
+      letter-spacing: 0.1em;
+    }
+
+    .confidence-pct {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .section-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      margin-bottom: 0.4rem;
+    }
+
+    .dept-row {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .dept-name { font-size: 1.15rem; font-weight: 700; }
+  </style>
+</head>
+<body>
+
+<!-- Navigation -->
+<nav class="navbar">
+  <div class="container">
+    <span class="navbar-brand">&#128203; Smart Complaint Portal</span>
+    <div class="navbar-links">
+      <a href="/" class="active">Submit</a>
+      <a href="/admin">Admin</a>
+    </div>
+  </div>
+</nav>
+
+<!-- Hero -->
+<div class="hero">
+  <h1>Smart Complaint Portal</h1>
+  <p>Submit your complaint and it will be automatically classified and routed to the right department.</p>
+</div>
+
+<!-- Submit form -->
+<div class="container">
+  <div class="card form-card">
+    <div class="form-group">
+      <label for="complaint-input">Describe your complaint</label>
+      <textarea
+        id="complaint-input"
+        rows="6"
+        placeholder="Be specific — e.g. 'The WiFi in hostel block B keeps disconnecting every 10 minutes, making it impossible to attend online classes.'"
+        maxlength="2000"
+        oninput="updateCharCount()"
+      ></textarea>
+      <div class="char-count"><span id="char-count">0</span> / 2000 (minimum 20 characters)</div>
+    </div>
+
+    <div id="form-error" class="alert alert-danger hidden"></div>
+
+    <button class="btn btn-primary btn-lg btn-full" id="submit-btn" onclick="submitComplaint()">
+      Classify &amp; Submit
+    </button>
+  </div>
+
+  <!-- Result section -->
+  <div id="result-section">
+    <h2 style="font-size:1.2rem; margin-bottom:1rem; color:var(--text-secondary);">Classification Result</h2>
+    <div class="card">
+
+      <!-- Status banner -->
+      <div id="status-banner"></div>
+
+      <!-- Ticket ID + Department row -->
+      <div class="result-header mt-3">
+        <div>
+          <div class="section-label">Ticket ID</div>
+          <div class="ticket-id-box" id="ticket-id-display"></div>
+        </div>
+        <div style="text-align:right">
+          <div class="section-label">Confidence</div>
+          <div class="confidence-pct" id="confidence-display"></div>
+        </div>
+      </div>
+
+      <!-- Department -->
+      <div class="dept-row mt-3">
+        <div>
+          <div class="section-label">Routed Department</div>
+          <div class="dept-name">
+            <span id="dept-badge" class="badge"></span>
+            <span id="dept-name" style="margin-left:0.5rem"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Confidence progress bar -->
+      <div class="mt-4">
+        <div class="section-label">Confidence Score</div>
+        <div class="progress-wrapper">
+          <div class="progress-label">
+            <span>Certainty</span>
+            <span id="conf-label-pct"></span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="conf-bar"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- All-department probability bars -->
+      <div class="mt-4">
+        <div class="section-label">All Department Probabilities</div>
+        <div class="prob-bars" id="prob-bars"></div>
+      </div>
+
+      <!-- Reset button -->
+      <div class="mt-4">
+        <button class="btn btn-secondary" onclick="resetForm()">Submit another complaint</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  /* ---- helpers ---- */
+  function updateCharCount() {
+    const val = document.getElementById('complaint-input').value;
+    document.getElementById('char-count').textContent = val.length;
+  }
+
+  function deptBadgeClass(dept) {
+    const map = {
+      Network:     'badge-network',
+      Electricity: 'badge-electricity',
+      Academic:    'badge-academic',
+      Canteen:     'badge-canteen',
+      Maintenance: 'badge-maintenance',
+    };
+    return map[dept] || 'badge-open';
+  }
+
+  function confBarClass(conf) {
+    if (conf >= 0.75) return 'high';
+    if (conf >= 0.5)  return 'medium';
+    return 'low';
+  }
+
+  function resetForm() {
+    document.getElementById('complaint-input').value = '';
+    document.getElementById('char-count').textContent = '0';
+    document.getElementById('result-section').style.display = 'none';
+    document.getElementById('form-error').classList.add('hidden');
+    document.getElementById('submit-btn').disabled = false;
+    document.getElementById('submit-btn').innerHTML = 'Classify &amp; Submit';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  /* ---- main submit ---- */
+  async function submitComplaint() {
+    const input   = document.getElementById('complaint-input');
+    const errBox  = document.getElementById('form-error');
+    const btn     = document.getElementById('submit-btn');
+    const text    = input.value.trim();
+
+    errBox.classList.add('hidden');
+
+    if (text.length < 20) {
+      errBox.textContent = 'Please enter at least 20 characters to describe your complaint.';
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> Classifying...';
+
+    try {
+      const resp = await fetch('/api/classify', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ complaint: text }),
+      });
+
+      const data = await resp.json();
+
+      if (!resp.ok) {
+        throw new Error(data.error || 'Classification failed.');
+      }
+
+      renderResult(data);
+
+    } catch (err) {
+      errBox.textContent = err.message || 'An unexpected error occurred. Please try again.';
+      errBox.classList.remove('hidden');
+      btn.disabled = false;
+      btn.innerHTML = 'Classify &amp; Submit';
+    }
+  }
+
+  function renderResult(data) {
+    /* Banner */
+    const banner = document.getElementById('status-banner');
+    if (data.needs_review) {
+      banner.innerHTML = '<div class="alert alert-warning">&#9888; This complaint needs human review — confidence is below the auto-route threshold.</div>';
+    } else {
+      banner.innerHTML = '<div class="alert alert-success">&#10003; Auto-routed successfully to the <strong>' + data.category + '</strong> department.</div>';
+    }
+
+    /* Ticket ID */
+    document.getElementById('ticket-id-display').textContent = data.ticket_id;
+
+    /* Confidence percentage */
+    const pct = Math.round(data.confidence * 100);
+    document.getElementById('confidence-display').textContent = pct + '%';
+    document.getElementById('conf-label-pct').textContent = pct + '%';
+
+    /* Department badge */
+    const badge = document.getElementById('dept-badge');
+    badge.textContent = data.category;
+    badge.className = 'badge ' + deptBadgeClass(data.category);
+    document.getElementById('dept-name').textContent = 'Department';
+
+    /* Confidence bar */
+    const bar = document.getElementById('conf-bar');
+    bar.style.width = pct + '%';
+    bar.className = 'progress-fill ' + confBarClass(data.confidence);
+
+    /* Probability bars */
+    const probContainer = document.getElementById('prob-bars');
+    probContainer.innerHTML = '';
+
+    const sorted = Object.entries(data.all_probs).sort((a, b) => b[1] - a[1]);
+    sorted.forEach(([dept, prob]) => {
+      const p = Math.round(prob * 100);
+      const row = document.createElement('div');
+      row.className = 'prob-row';
+      row.innerHTML =
+        '<span class="prob-label">' + dept + '</span>' +
+        '<div class="prob-track"><div class="prob-fill" style="width:' + p + '%"></div></div>' +
+        '<span class="prob-pct">' + p + '%</span>';
+      probContainer.appendChild(row);
+    });
+
+    /* Show result section */
+    const section = document.getElementById('result-section');
+    section.style.display = 'block';
+    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    /* Reset button state */
+    const btn = document.getElementById('submit-btn');
+    btn.disabled = false;
+    btn.innerHTML = 'Classify &amp; Submit';
+  }
+</script>
+
+</body>
+</html>
